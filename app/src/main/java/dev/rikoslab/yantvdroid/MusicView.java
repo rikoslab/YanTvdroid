@@ -3,6 +3,7 @@ package dev.rikoslab.yantvdroid;
 import android.annotation.SuppressLint;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.http.SslError;
 import android.view.Gravity;
 import android.webkit.CookieManager;
@@ -25,6 +26,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 
 /** The official service runs separately from the offline launcher, with no JS bridge. */
@@ -32,6 +34,9 @@ import java.nio.charset.StandardCharsets;
 final class MusicView extends FrameLayout {
     private final TvActivity host;
     private final WebView web;
+    private final FrameLayout surface, viewport;
+    private final AccountNavigation account = new AccountNavigation();
+    private final AccountBar bar;
     private final ProgressBar progress;
     private final TextView hint;
     private final TvPointer dot;
@@ -46,13 +51,19 @@ final class MusicView extends FrameLayout {
     MusicView(TvActivity activity) {
         super(activity);
         host = activity;
-        setBackgroundColor(Color.rgb(13, 13, 17));
+        setClickable(true);
+        surface = new FrameLayout(activity);
+        surface.setClipToOutline(true);
+        addView(surface, new LayoutParams(-1, -1, Gravity.CENTER));
+        bar = new AccountBar(activity, this::returnToMusic, host::cancelAccount);
+        surface.addView(bar, new LayoutParams(-1, dp(50), Gravity.TOP));
+        viewport = new FrameLayout(activity);
+        surface.addView(viewport, new LayoutParams(-1, -1));
         adapter = asset("music.js");
         web = new WebView(activity);
+        web.setSaveEnabled(false);
         web.setBackgroundColor(Color.rgb(13, 13, 17));
-        LayoutParams box = new LayoutParams(-1, -1);
-        box.bottomMargin = dp(32);
-        addView(web, box);
+        viewport.addView(web, new LayoutParams(-1, -1));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -63,12 +74,14 @@ final class MusicView extends FrameLayout {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // User-initiated target=_blank links stay in this same WebView and cookie jar.
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
+        CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new PageClient());
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
-        addView(progress, new LayoutParams(-1, dp(4), Gravity.TOP));
+        viewport.addView(progress, new LayoutParams(-1, dp(4), Gravity.TOP));
         web.setWebChromeClient(
                 new WebChromeClient() {
                     @Override
@@ -82,13 +95,107 @@ final class MusicView extends FrameLayout {
         hint.setTextColor(Color.rgb(222, 222, 233));
         hint.setTextSize(13);
         hint.setSingleLine();
-        addView(hint, new LayoutParams(-1, dp(32), Gravity.BOTTOM));
+        surface.addView(hint, new LayoutParams(-1, dp(32), Gravity.BOTTOM));
         dot = new TvPointer(activity, web);
-        addView(dot, new LayoutParams(dp(18), dp(18)));
+        viewport.addView(dot, new LayoutParams(dp(18), dp(18)));
+        layoutPanel();
     }
 
     private int dp(int n) {
         return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        // Size the centered panel before measuring its WebView, including the first frame.
+        LayoutParams panel = (LayoutParams) surface.getLayoutParams();
+        panel.width = inAccount() ? Math.round(MeasureSpec.getSize(widthMeasureSpec) * .75f) : -1;
+        panel.height = inAccount() ? Math.round(MeasureSpec.getSize(heightMeasureSpec) * .90f) : -1;
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
+
+    private void layoutPanel() {
+        boolean mini = account.isOpen();
+        setBackgroundColor(mini ? 0xbd08080e : 0xff0d0d11);
+        GradientDrawable panel = new GradientDrawable();
+        panel.setColor(mini ? 0xff1b1b23 : 0xff0d0d11);
+        panel.setCornerRadius(mini ? dp(18) : 0);
+        surface.setBackground(panel);
+        bar.setVisibility(mini ? VISIBLE : GONE);
+        LayoutParams body = new LayoutParams(-1, -1);
+        body.topMargin = mini ? dp(50) : 0;
+        body.bottomMargin = dp(32);
+        viewport.setLayoutParams(body);
+        hint.setTextSize(mini ? 12 : 13);
+    }
+
+    boolean inAccount() {
+        return account.isOpen();
+    }
+
+    String accountEntry() {
+        return account.retryAction();
+    }
+
+    private void navigationStarted(String url) {
+        boolean alreadyOpen = inAccount();
+        account.start(url, pending);
+        if (!inAccount()) return;
+        if (!alreadyOpen) {
+            host.accountVisibility(true);
+            layoutPanel();
+        }
+        bar.origin(URI.create(url).getHost());
+        bar.select(-1);
+        web.getSettings().setTextZoom(100);
+    }
+
+    private void committedUrl(WebView v, String url) {
+        // A chain of HTTP redirects can commit at a different origin from onPageStarted.
+        if (closed || failed || !MusicRoutes.allowed(url) || !url.equals(v.getUrl())) return;
+        if (!inAccount() && !MusicRoutes.music(url)) navigationStarted(url);
+        else if (inAccount()) {
+            account.start(url, pending);
+            bar.origin(URI.create(url).getHost());
+        }
+        if (account.finish(url, v.getUrl())) {
+            // Preserve the same WebView session, but never go back into a password form.
+            CookieManager.getInstance().flush();
+            v.clearHistory();
+            newRoot = true;
+            bar.select(-1);
+            layoutPanel();
+            host.accountVisibility(false);
+            focusPage();
+        } else if (inAccount() && !loaded) {
+            // Let the viewer use a visible form while secondary resources are still loading.
+            // Waiting for a second factor must not count toward the connection timeout.
+            removeCallbacks(timeout);
+            musicPage = false;
+            loaded = true;
+            pointer = true;
+            if (bar.selected()) hint.setText(R.string.account_tools);
+            else usePointer(true);
+        }
+    }
+
+    private void returnToMusic() {
+        if (!inAccount() || closed || failed) return;
+        CookieManager.getInstance().flush();
+        open(MusicRoutes.destination("collection", null), "collection");
+        focusPage();
+    }
+
+    void toggleBar() {
+        if (!inAccount()) return;
+        boolean show = !bar.selected();
+        bar.select(show ? 0 : -1);
+        dot.enable(!show && ready());
+        hint.setText(
+                show
+                        ? R.string.account_tools
+                        : ready() ? R.string.signin_hint : R.string.account_loading);
+        if (!show) focusPage();
     }
 
     private String asset(String name) {
@@ -113,6 +220,7 @@ final class MusicView extends FrameLayout {
         newRoot = true;
         failed = loaded = false;
         web.stopLoading();
+        navigationStarted(url);
         web.loadUrl(url);
         beginLoad();
     }
@@ -132,10 +240,10 @@ final class MusicView extends FrameLayout {
 
     private void beginLoad() {
         loaded = false;
-        hint.setText(R.string.loading);
+        hint.setText(inAccount() ? R.string.account_loading : R.string.loading);
         dot.enable(false);
         removeCallbacks(timeout);
-        postDelayed(timeout, 45000);
+        postDelayed(timeout, inAccount() ? 90000 : 45000);
     }
 
     private void fail(String message) {
@@ -144,7 +252,7 @@ final class MusicView extends FrameLayout {
         loaded = false;
         removeCallbacks(timeout);
         web.stopLoading();
-        host.showMenu(message);
+        host.pageFailed(this, message);
     }
 
     private final class PageClient extends WebViewClient {
@@ -167,32 +275,39 @@ final class MusicView extends FrameLayout {
 
         @Override
         public void onPageStarted(WebView v, String url, Bitmap favicon) {
-            if (closed) return;
+            if (closed || failed) return;
             if (!MusicRoutes.allowed(url)) {
-                fail("Для этой страницы требуется внешний браузер.");
+                fail("Этот адрес не входит в список разрешённых страниц Яндекса.");
                 return;
             }
+            navigationStarted(url);
             beginLoad();
             musicPage = MusicRoutes.music(url);
             applyAppearance();
         }
 
         @Override
+        public void onPageCommitVisible(WebView v, String url) {
+            committedUrl(v, url);
+        }
+
+        @Override
         public void onPageFinished(WebView v, String url) {
-            if (closed || failed || !url.equals(v.getUrl()) || !MusicRoutes.allowed(url)) return;
+            if (closed || failed || !MusicRoutes.allowed(url) || !url.equals(v.getUrl())) return;
+            committedUrl(v, url);
             removeCallbacks(timeout);
             if (newRoot) {
                 historyStart = v.copyBackForwardList().getCurrentIndex();
                 newRoot = false;
             }
-            musicPage = MusicRoutes.music(url);
+            musicPage = !inAccount() && MusicRoutes.music(url);
             loaded = true;
             if (musicPage) {
                 v.evaluateJavascript(adapter, null);
                 applyAppearance();
+                usePointer(false);
+                perform(pending);
             }
-            usePointer(!musicPage);
-            if (musicPage) perform(pending);
             pending = null;
             CookieManager.getInstance().flush();
         }
@@ -203,7 +318,7 @@ final class MusicView extends FrameLayout {
             if (!closed) {
                 closed = true;
                 removeCallbacks(timeout);
-                removeView(v);
+                viewport.removeView(v);
                 v.destroy();
                 host.lostRenderer(MusicView.this);
             }
@@ -215,7 +330,7 @@ final class MusicView extends FrameLayout {
             if (req.isForMainFrame())
                 fail(
                         "Не удалось открыть страницу Яндекса. Проверьте сеть, дату и время на"
-                            + " телевизоре.");
+                                + " телевизоре.");
         }
 
         @Override
@@ -224,7 +339,7 @@ final class MusicView extends FrameLayout {
             if (err.getUrl() != null && err.getUrl().equals(v.getUrl()))
                 fail(
                         "Не удалось проверить защищённое соединение. Проверьте дату и время на"
-                            + " телевизоре.");
+                                + " телевизоре.");
         }
     }
 
@@ -234,14 +349,14 @@ final class MusicView extends FrameLayout {
     }
 
     private void command(String js) {
-        if (ready() && musicPage && MusicRoutes.music(web.getUrl()))
+        if (!inAccount() && ready() && musicPage && MusicRoutes.music(web.getUrl()))
             web.evaluateJavascript(invoke(js), null);
     }
 
     void applyAppearance() {
         JSONObject settings = host.preferences();
         int scale = Math.min(135, Math.max(80, settings.optInt("scale", 100)));
-        web.getSettings().setTextZoom(musicPage ? scale : 100);
+        web.getSettings().setTextZoom(musicPage && !inAccount() ? scale : 100);
         command("configure(" + settings + ")");
     }
 
@@ -256,12 +371,22 @@ final class MusicView extends FrameLayout {
     }
 
     void togglePointer() {
+        if (inAccount()) {
+            toggleBar();
+            return;
+        }
         if (!ready()) return;
         if (musicPage) usePointer(!pointer);
         else usePointer(true);
     }
 
     void move(String key, int repeat) {
+        if (inAccount() && bar.selected()) {
+            if ("down".equals(key)) toggleBar();
+            else if ("left".equals(key)) bar.select(0);
+            else if ("right".equals(key)) bar.select(1);
+            return;
+        }
         if (!ready()) return;
         if (pointer)
             dot.move(
@@ -272,6 +397,10 @@ final class MusicView extends FrameLayout {
     }
 
     void enter() {
+        if (inAccount() && bar.selected()) {
+            bar.activate();
+            return;
+        }
         if (!ready()) return;
         if (pointer) {
             dot.click();
@@ -328,9 +457,11 @@ final class MusicView extends FrameLayout {
     }
 
     void release(boolean clear) {
+        if (closed) return;
         closed = true;
         removeCallbacks(timeout);
         removeAllViews();
+        viewport.removeView(web);
         web.stopLoading();
         if (clear) {
             web.clearCache(true);

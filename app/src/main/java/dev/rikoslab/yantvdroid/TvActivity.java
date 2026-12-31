@@ -43,7 +43,8 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
                 } catch (RuntimeException unavailable) {
                     model.failure(
                             "Не удалось запустить Android System WebView. Проверьте, что этот"
-                                + " компонент установлен и включён.");
+                                    + " компонент установлен и включён.",
+                            MusicRoutes.accountAction(lastPage));
                     return;
                 }
                 showMusic();
@@ -145,7 +146,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
                 if (lastPage != null) {
                     // Rebuild the public route. Do not forward a WebView redirect, session or
                     // cookies.
-                    String url = MusicRoutes.destination(lastPage, lastQuery);
+                    String url = MusicRoutes.browserDestination(lastPage, lastQuery);
                     if (url == null) break;
                     try {
                         startActivity(
@@ -221,7 +222,8 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         if (opening != null) return;
         opening = new TextView(this);
         opening.setGravity(Gravity.CENTER);
-        opening.setText(R.string.loading);
+        opening.setText(
+                MusicRoutes.accountAction(target) ? R.string.account_loading : R.string.loading);
         opening.setTextSize(20);
         opening.setTextColor(Color.WHITE);
         opening.setBackgroundColor(Color.rgb(13, 13, 17));
@@ -240,8 +242,55 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         }
     }
 
+    void accountVisibility(boolean visible) {
+        if (!inMusic) return;
+        cancelPress();
+        if (visible) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            menu.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            menu.setVisibility(View.VISIBLE);
+            music.bringToFront();
+        } else {
+            if (MusicRoutes.accountAction(lastPage)) {
+                lastPage = "collection";
+                lastQuery = null;
+            }
+            menu.setVisibility(View.GONE);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            hideKeyboard();
+        }
+    }
+
+    void cancelAccount() {
+        if (music == null || !music.inAccount()) return;
+        MusicView view = music;
+        music = null;
+        container.removeView(view);
+        view.release(false);
+        lastPage = lastQuery = null;
+        showMenu(null);
+    }
+
+    private void rememberAccountEntry(MusicView view) {
+        if (view.inAccount()) {
+            lastPage = view.accountEntry();
+            lastQuery = null;
+        }
+    }
+
+    void pageFailed(MusicView view, String reason) {
+        if (isDestroyed() || view != music) return;
+        rememberAccountEntry(view);
+        // A retry gets a fresh WebView. Keep the app's CookieManager session.
+        container.removeView(view);
+        music = null;
+        main.post(() -> view.release(false));
+        showMenu(reason);
+    }
+
     void lostRenderer(MusicView view) {
         if (isDestroyed() || view != music) return;
+        rememberAccountEntry(view);
         container.removeView(view);
         music = null;
         showMenu(
@@ -251,20 +300,30 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
 
     private void showMusic() {
         inMusic = true;
-        menu.setVisibility(View.GONE);
+        if (music.inAccount()) accountVisibility(true);
+        else menu.setVisibility(View.GONE);
         music.focusPage();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    void showMenu(String failure) {
-        cancelPress();
-        inMusic = false;
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private void hideKeyboard() {
         InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         keyboard.hideSoftInputFromWindow(container.getWindowToken(), 0);
+    }
+
+    private void showMenu(String failure) {
+        cancelPress();
+        inMusic = false;
+        getWindow()
+                .clearFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                                | WindowManager.LayoutParams.FLAG_SECURE);
+        hideKeyboard();
+        menu.bringToFront();
+        menu.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         menu.setVisibility(View.VISIBLE);
         if (failure == null) model.returned(music != null && music.ready());
-        else model.failure(failure);
+        else model.failure(failure, MusicRoutes.accountAction(lastPage));
     }
 
     private void back() {
@@ -273,7 +332,8 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
             return;
         }
         if (inMusic) {
-            if (!music.back()) showMenu(null);
+            if (music.inAccount()) cancelAccount();
+            else if (!music.back()) showMenu(null);
         } else model.key("back");
     }
 
@@ -305,12 +365,14 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         }
         if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SETTINGS) {
             if (first) {
-                if (inMusic) showMenu(null);
+                if (inMusic && music.inAccount()) music.toggleBar();
+                else if (inMusic) showMenu(null);
                 else model.key("menu");
             }
             return true;
         }
         if (code == KeyEvent.KEYCODE_SEARCH) {
+            if (inMusic && music.inAccount()) return true;
             if (first) {
                 if (inMusic) showMenu(null);
                 model.key("search");
@@ -371,6 +433,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
                 || key.equals("pause")
                 || key.equals("next")
                 || key.equals("previous")) {
+            if (inMusic && music.inAccount()) return true;
             if (first) {
                 if (music != null && music.ready()) music.transport(key);
                 else if (key.equals("play") || key.equals("toggle")) open("vibe", null);

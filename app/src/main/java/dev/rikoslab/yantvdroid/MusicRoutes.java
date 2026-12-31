@@ -10,6 +10,9 @@ import java.util.Set;
 /** Navigation is a closed list. Text entered on the TV can only become a search query. */
 final class MusicRoutes {
     static final String HOME = "https://music.yandex.ru/";
+    private static final String PASSPORT = "https://passport.yandex.ru/";
+    // Fixed service destination. Neither search text nor a URL from another app can change it.
+    private static final String RETURN = "?retpath=https%3A%2F%2Fmusic.yandex.ru%2Fcollection";
     private static final Set<String> HOSTS =
             new HashSet<>(
                     Arrays.asList(
@@ -19,6 +22,9 @@ final class MusicRoutes {
                             "sso.passport.yandex.ru",
                             "sso.passport.yandex.com",
                             "id.yandex.ru",
+                            "id.yandex.com",
+                            "id.ya.ru",
+                            "passport.ya.ru",
                             "oauth.yandex.ru",
                             "oauth.yandex.com",
                             "yandex.ru",
@@ -43,6 +49,16 @@ final class MusicRoutes {
         return allowed(url) && "music.yandex.ru".equals(URI.create(url).getHost());
     }
 
+    static boolean accountAction(String action) {
+        return "login".equals(action) || "register".equals(action);
+    }
+
+    static String browserDestination(String name, String query) {
+        if (name == null || accountAction(name)) return null;
+        String url = destination(name, query);
+        return music(url) ? url : null;
+    }
+
     static String destination(String name, String query) {
         switch (name) {
             case "vibe":
@@ -56,7 +72,9 @@ final class MusicRoutes {
             case "non-music":
                 return HOME + name;
             case "login":
-                return "https://passport.yandex.ru/auth?retpath=https%3A%2F%2Fmusic.yandex.ru%2F";
+                return PASSPORT + "auth" + RETURN;
+            case "register":
+                return PASSPORT + "registration" + RETURN;
             case "search":
                 if (query == null || query.trim().isEmpty() || query.length() > 128) return null;
                 try {

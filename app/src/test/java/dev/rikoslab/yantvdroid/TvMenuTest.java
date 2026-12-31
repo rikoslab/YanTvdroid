@@ -98,8 +98,44 @@ public final class TvMenuTest implements TvMenu.Listener {
     }
 
     @Test
+    public void profileSupportsLoginAndRegistrationWithRemote() {
+        press("up right right right right enter enter");
+        assertEquals(Page.ACCOUNT, menu.page);
+        assertEquals("login", event);
+        press("right enter");
+        assertEquals("register", event);
+        press("up down");
+        assertEquals("login", menu.active);
+        press("right right enter");
+        assertEquals(Page.HOME, menu.page);
+    }
+
+    @Test
+    public void authenticationErrorsNeverLaunchAnotherApp() {
+        menu.failure("Offline", true);
+        menu.activate("browser");
+        assertNull(event);
+        press("enter");
+        assertEquals("retry", event);
+        press("right enter");
+        assertEquals(Page.ACCOUNT, menu.page);
+        press("right enter");
+        assertEquals("register", event);
+        menu.failure("Offline", true);
+        press("right right enter");
+        assertEquals(Page.HOME, menu.page);
+    }
+
+    @Test
+    public void musicErrorOffersInAppLogin() {
+        menu.failure("Offline", false);
+        press("right right right enter");
+        assertEquals("login", event);
+    }
+
+    @Test
     public void serviceFailureCanBeRetriedOrDismissed() {
-        menu.failure("Offline");
+        menu.failure("Offline", false);
         press("enter");
         assertEquals("retry", event);
         press("right right enter");

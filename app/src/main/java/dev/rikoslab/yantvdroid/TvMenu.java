@@ -42,7 +42,7 @@ final class TvMenu {
     private final List<List<String>> rows = new ArrayList<>();
     Page page = Page.HOME;
     int scale = 100, accent, font, keyboard;
-    boolean paint = true, motion = true, resumable;
+    boolean paint = true, motion = true, resumable, accountError;
     String active = "vibe", query = "", error = "";
     private String lastTile = "likes";
 
@@ -86,10 +86,11 @@ final class TvMenu {
                 row("motion", "logout");
                 break;
             case ACCOUNT:
-                row("login", "dismiss");
+                row("login", "register", "dismiss");
                 break;
             case ERROR:
-                row("retry", "toHome", "browser");
+                if (accountError) row("retry", "profile", "toHome");
+                else row("retry", "toHome", "browser", "login");
                 break;
             default:
                 break;
@@ -110,8 +111,9 @@ final class TvMenu {
         else screen(page, active);
     }
 
-    void failure(String reason) {
+    void failure(String reason, boolean account) {
         error = reason;
+        accountError = account;
         resumable = false;
         screen(Page.ERROR, "retry");
     }
@@ -182,6 +184,8 @@ final class TvMenu {
                                         : page == Page.ACCOUNT ? "account" : "home";
             } else if (page == Page.HOME && to.contains(lastTile)) {
                 active = lastTile;
+            } else if (page == Page.ACCOUNT && r == 0) {
+                active = "login";
             } else if (page == Page.SETTINGS && to.contains("color0")) {
                 active = active.equals("show3") ? "show2" : "color" + accent;
             } else if (page == Page.SETTINGS && r == 1 && dy > 0) {
@@ -235,6 +239,7 @@ final class TvMenu {
                 key("menu");
                 break;
             case "account":
+            case "profile":
                 screen(Page.ACCOUNT, "login");
                 break;
             case "logout":

@@ -1,7 +1,9 @@
 <resources>
     <string name="app_name" translatable="false">YanTvdroid</string>
     <string name="loading">Загрузка Яндекс Музыки…　 •　 Назад — в меню</string>
-    <string name="signin_hint">Яндекс ID　 •　 Стрелки — указатель　 •　 OK — нажать　 •　 Назад — вернуться</string>
+    <string name="account_loading">Открываем Яндекс ID…　 •　 Назад — закрыть</string>
+    <string name="account_tools">Стрелки — выбор　 •　 OK — нажать　 •　 Вниз — к странице</string>
+    <string name="signin_hint">Стрелки — курсор　 •　 OK — нажать　 •　 Зажмите OK для меню　 •　 Назад — закрыть</string>
     <string name="cursor_hint">Указатель　 •　 Удерживайте OK для навигации стрелками　 •　 Меню — на главную</string>
     <string name="nav_hint">Стрелки — выбор　 •　 Удерживайте OK для указателя　 •　 Меню — на главную</string>
     <style name="TV" parent="android:style/Theme.Material.NoActionBar">

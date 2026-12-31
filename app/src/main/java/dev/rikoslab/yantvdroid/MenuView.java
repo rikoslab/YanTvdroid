@@ -336,16 +336,19 @@ final class MenuView extends FrameLayout {
         boolean account = model.page == Page.ACCOUNT, confirm = model.page == Page.CONFIRM;
         String title =
                 account
-                        ? "Вход в Яндекс Музыку"
-                        : confirm ? "Очистить данные сайта?" : "Не удалось открыть Музыку";
+                        ? "Яндекс ID"
+                        : confirm
+                                ? "Очистить данные сайта?"
+                                : model.accountError
+                                        ? "Не удалось открыть Яндекс ID"
+                                        : "Не удалось открыть Музыку";
         String info =
                 account
-                        ? "Войдите на странице Яндекса, чтобы открыть коллекцию и персональные"
-                              + " рекомендации. Данные входа можно удалить в настройках"
-                              + " телевизионного приложения."
+                        ? "Войдите в свой аккаунт или создайте новый. Страница Яндекса откроется"
+                                + " прямо здесь. После входа вы вернётесь в Музыку."
                         : confirm
                                 ? "На этом телевизоре потребуется заново войти в Яндекс Музыку."
-                                      + " Оформление YanTvdroid сохранится."
+                                        + " Оформление YanTvdroid сохранится."
                                 : model.error;
         text(title, 128, 207, 990, 74, 41, WHITE);
         TextView p = text(info, 130, 291, 702, 128, 23, 0xffdad5e6);
@@ -356,7 +359,7 @@ final class MenuView extends FrameLayout {
         p.setGravity(Gravity.TOP);
         button(
                 account ? "login" : confirm ? "cancel" : "retry",
-                account ? "Открыть Яндекс ID" : confirm ? "Отмена" : "Повторить",
+                account ? "Войти" : confirm ? "Отмена" : "Повторить",
                 132,
                 456,
                 270,
@@ -366,20 +369,19 @@ final class MenuView extends FrameLayout {
                 32,
                 21,
                 -1);
-        button(
-                account ? "dismiss" : confirm ? "remove" : "toHome",
-                account ? "Назад" : confirm ? "Очистить" : "На главную",
-                427,
-                456,
-                208,
-                61,
-                PANEL,
-                WHITE,
-                32,
-                21,
-                -1);
-        if (model.page == Page.ERROR)
+        if (account) {
+            button("register", "Создать аккаунт", 427, 456, 257, 61, PANEL, WHITE, 32, 21, -1);
+            button("dismiss", "Назад", 709, 456, 157, 61, PANEL, WHITE, 32, 21, -1);
+        } else if (confirm) {
+            button("remove", "Очистить", 427, 456, 208, 61, PANEL, WHITE, 32, 21, -1);
+        } else if (model.accountError) {
+            button("profile", "К профилю", 427, 456, 208, 61, PANEL, WHITE, 32, 21, -1);
+            button("toHome", "На главную", 660, 456, 211, 61, PANEL, WHITE, 32, 21, -1);
+        } else {
+            button("toHome", "На главную", 427, 456, 208, 61, PANEL, WHITE, 32, 21, -1);
             button("browser", "В браузере", 660, 456, 211, 61, PANEL, WHITE, 32, 21, -1);
+            button("login", "Войти", 896, 456, 170, 61, PANEL, WHITE, 32, 21, -1);
+        }
     }
 
     private void footer() {
