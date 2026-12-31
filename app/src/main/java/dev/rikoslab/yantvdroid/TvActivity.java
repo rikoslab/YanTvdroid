@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -18,6 +19,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONException;
@@ -30,6 +32,23 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
     private String lastPage, lastQuery;
     private FrameLayout container;
     private MusicView music;
+    private TextView opening;
+    private final Runnable createWebView =
+            () -> {
+                if (opening == null || isFinishing() || isDestroyed()) return;
+                removeLoadingScreen();
+                try {
+                    music = new MusicView(this);
+                    container.addView(music, 0);
+                } catch (RuntimeException unavailable) {
+                    model.failure(
+                            "Не удалось запустить Android System WebView. Проверьте, что этот"
+                                + " компонент установлен и включён.");
+                    return;
+                }
+                showMusic();
+                music.open(MusicRoutes.destination(lastPage, lastQuery), lastPage);
+            };
     private SharedPreferences prefs;
     private boolean inMusic, held, pressing;
     private final Runnable longOk =
@@ -155,7 +174,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
                 } catch (RuntimeException e) {
                     message(
                             "WebView недоступен. Очистите данные приложения в настройках Android"
-                                + " TV.");
+                                    + " TV.");
                 }
                 break;
             default:
@@ -192,19 +211,33 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         if (url == null) return;
         lastPage = target;
         lastQuery = query;
-        if (music == null) {
-            try {
-                music = new MusicView(this);
-                container.addView(music, 0);
-            } catch (RuntimeException unavailable) {
-                model.failure(
-                        "Не удалось запустить Android System WebView. Проверьте, что этот компонент"
-                            + " установлен и включён.");
-                return;
-            }
+        if (music != null) {
+            showMusic();
+            music.open(url, target);
+            return;
         }
-        showMusic();
-        music.open(url, target);
+        // Finish dispatching OK before the system initializes its WebView provider.
+        // On cold starts its constructor can occupy the main thread for several seconds.
+        if (opening != null) return;
+        opening = new TextView(this);
+        opening.setGravity(Gravity.CENTER);
+        opening.setText(R.string.loading);
+        opening.setTextSize(20);
+        opening.setTextColor(Color.WHITE);
+        opening.setBackgroundColor(Color.rgb(13, 13, 17));
+        container.addView(opening);
+        opening.postOnAnimation(
+                () -> {
+                    if (opening != null) main.postDelayed(createWebView, 100);
+                });
+    }
+
+    private void removeLoadingScreen() {
+        main.removeCallbacks(createWebView);
+        if (opening != null) {
+            container.removeView(opening);
+            opening = null;
+        }
     }
 
     void lostRenderer(MusicView view) {
@@ -213,7 +246,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         music = null;
         showMenu(
                 "Веб-движок остановился. Повторите попытку или обновите Android System WebView на"
-                    + " телевизоре.");
+                        + " телевизоре.");
     }
 
     private void showMusic() {
@@ -235,6 +268,10 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
     }
 
     private void back() {
+        if (opening != null) {
+            removeLoadingScreen();
+            return;
+        }
         if (inMusic) {
             if (!music.back()) showMenu(null);
         } else model.key("back");
@@ -255,6 +292,13 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         boolean first = down && event.getRepeatCount() == 0;
+        if (opening != null) {
+            if (first
+                    && (code == KeyEvent.KEYCODE_BACK
+                            || code == KeyEvent.KEYCODE_ESCAPE
+                            || code == KeyEvent.KEYCODE_MENU)) removeLoadingScreen();
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
             if (first) back();
             return true;
@@ -334,7 +378,14 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
             return true;
         }
         if (!inMusic) {
-            if (down && (first || !key.equals("enter"))) model.key(key);
+            if (key.equals("enter")) {
+                if (first) pressing = true;
+                else if (!down) {
+                    boolean activate = pressing && !event.isCanceled();
+                    cancelPress();
+                    if (activate) model.key(key);
+                }
+            } else if (down) model.key(key);
             return true;
         }
         if (key.equals("enter")) {
@@ -353,6 +404,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
     @Override
     protected void onPause() {
         cancelPress();
+        removeLoadingScreen();
         if (music != null) {
             music.pause();
             CookieManager.getInstance().flush();
