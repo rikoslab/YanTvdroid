@@ -42,7 +42,7 @@ final class MusicView extends FrameLayout {
     private final TvPointer dot;
     private final String adapter;
     private String pending;
-    private boolean pointer, musicPage, loaded, failed, closed, newRoot;
+    private boolean pointer, typing, musicPage, loaded, failed, closed, newRoot;
     private int historyStart;
     private final Runnable timeout =
             () -> fail("Сайт не ответил. Проверьте подключение к интернету и повторите попытку.");
@@ -174,7 +174,7 @@ final class MusicView extends FrameLayout {
             musicPage = false;
             loaded = true;
             pointer = true;
-            if (bar.selected()) hint.setText(R.string.account_tools);
+            if (bar.selected()) updateHint();
             else usePointer(true);
         }
     }
@@ -187,15 +187,26 @@ final class MusicView extends FrameLayout {
     }
 
     void toggleBar() {
-        if (!inAccount()) return;
+        if (typing || !inAccount()) return;
         boolean show = !bar.selected();
         bar.select(show ? 0 : -1);
         dot.enable(!show && ready());
-        hint.setText(
-                show
-                        ? R.string.account_tools
-                        : ready() ? R.string.signin_hint : R.string.account_loading);
+        updateHint();
         if (!show) focusPage();
+    }
+
+    void keyboardChanged(boolean visible) {
+        typing = visible;
+        dot.suspend(visible);
+        updateHint();
+    }
+
+    private void updateHint() {
+        if (typing) hint.setText(R.string.keyboard_hint);
+        else if (inAccount() && bar.selected()) hint.setText(R.string.account_tools);
+        else if (!ready()) hint.setText(inAccount() ? R.string.account_loading : R.string.loading);
+        else if (!musicPage) hint.setText(R.string.signin_hint);
+        else hint.setText(pointer ? R.string.cursor_hint : R.string.nav_hint);
     }
 
     private String asset(String name) {
@@ -240,7 +251,7 @@ final class MusicView extends FrameLayout {
 
     private void beginLoad() {
         loaded = false;
-        hint.setText(inAccount() ? R.string.account_loading : R.string.loading);
+        updateHint();
         dot.enable(false);
         removeCallbacks(timeout);
         postDelayed(timeout, inAccount() ? 90000 : 45000);
@@ -363,14 +374,12 @@ final class MusicView extends FrameLayout {
     private void usePointer(boolean enabled) {
         pointer = enabled;
         dot.enable(pointer);
-        if (musicPage) command(pointer ? "command('pointer')" : "command('arrows')");
-        hint.setText(
-                !musicPage
-                        ? R.string.signin_hint
-                        : pointer ? R.string.cursor_hint : R.string.nav_hint);
+        if (musicPage && !typing) command(pointer ? "command('pointer')" : "command('arrows')");
+        updateHint();
     }
 
     void togglePointer() {
+        if (typing) return;
         if (inAccount()) {
             toggleBar();
             return;
@@ -381,6 +390,7 @@ final class MusicView extends FrameLayout {
     }
 
     void move(String key, int repeat) {
+        if (typing) return;
         if (inAccount() && bar.selected()) {
             if ("down".equals(key)) toggleBar();
             else if ("left".equals(key)) bar.select(0);
@@ -397,6 +407,7 @@ final class MusicView extends FrameLayout {
     }
 
     void enter() {
+        if (typing) return;
         if (inAccount() && bar.selected()) {
             bar.activate();
             return;

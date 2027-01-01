@@ -5,14 +5,17 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
@@ -27,6 +30,8 @@ import org.json.JSONObject;
 
 public final class TvActivity extends Activity implements TvMenu.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final WebKeyboard keyboard = new WebKeyboard();
+    private final Rect visibleFrame = new Rect();
     private MenuView menu;
     private TvMenu model;
     private String lastPage, lastQuery;
@@ -54,7 +59,7 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
     private boolean inMusic, held, pressing;
     private final Runnable longOk =
             () -> {
-                if (inMusic && pressing) {
+                if (inMusic && pressing && !keyboard.visible()) {
                     held = true;
                     music.togglePointer();
                 }
@@ -67,6 +72,15 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         container = new FrameLayout(this);
         container.setBackgroundColor(Color.rgb(13, 13, 17));
         setContentView(container);
+        if (Build.VERSION.SDK_INT >= 30) {
+            container.setOnApplyWindowInsetsListener(
+                    (view, insets) -> {
+                        keyboardChanged(insets.isVisible(WindowInsets.Type.ime()));
+                        return view.onApplyWindowInsets(insets);
+                    });
+        } else {
+            container.getViewTreeObserver().addOnGlobalLayoutListener(this::checkKeyboard);
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
         }
@@ -91,7 +105,36 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus) fullscreen();
+        if (focus) {
+            fullscreen();
+            checkKeyboard();
+        } else cancelPress();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void checkKeyboard() {
+        if (!inMusic) return;
+        WindowInsets insets = container.getRootWindowInsets();
+        if (insets == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            keyboardChanged(insets.isVisible(WindowInsets.Type.ime()));
+        } else {
+            View root = container.getRootView();
+            root.getWindowVisibleDisplayFrame(visibleFrame);
+            keyboardChanged(
+                    WebKeyboard.obscured(
+                            root.getHeight(),
+                            visibleFrame.bottom,
+                            insets.getSystemWindowInsetBottom(),
+                            insets.getStableInsetBottom(),
+                            getResources().getDisplayMetrics().density));
+        }
+    }
+
+    private void keyboardChanged(boolean visible) {
+        if (!inMusic || !keyboard.update(visible, SystemClock.uptimeMillis())) return;
+        cancelPress();
+        music.keyboardChanged(visible);
     }
 
     private void restoreSettings() {
@@ -303,16 +346,19 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
         if (music.inAccount()) accountVisibility(true);
         else menu.setVisibility(View.GONE);
         music.focusPage();
+        checkKeyboard();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void hideKeyboard() {
-        InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        keyboard.hideSoftInputFromWindow(container.getWindowToken(), 0);
+        InputMethodManager manager = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        manager.hideSoftInputFromWindow(container.getWindowToken(), 0);
     }
 
     private void showMenu(String failure) {
         cancelPress();
+        if (keyboard.update(false, SystemClock.uptimeMillis()) && music != null)
+            music.keyboardChanged(false);
         inMusic = false;
         getWindow()
                 .clearFlags(
@@ -332,7 +378,8 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
             return;
         }
         if (inMusic) {
-            if (music.inAccount()) cancelAccount();
+            if (keyboard.visible()) hideKeyboard();
+            else if (music.inAccount()) cancelAccount();
             else if (!music.back()) showMenu(null);
         } else model.key("back");
     }
@@ -358,6 +405,21 @@ public final class TvActivity extends Activity implements TvMenu.Listener {
                             || code == KeyEvent.KEYCODE_ESCAPE
                             || code == KeyEvent.KEYCODE_MENU)) removeLoadingScreen();
             return true;
+        }
+        if (inMusic) {
+            // The IME gets first refusal. Leave unconsumed keys to the focused editor, not
+            // the pointer, account toolbar, or spatial navigation on the page.
+            switch (keyboard.route(code, event.getFlags(), event.getDownTime())) {
+                case HIDE:
+                    if (first) hideKeyboard();
+                    return true;
+                case EDITOR:
+                    return super.dispatchKeyEvent(event);
+                case IGNORE:
+                    return true;
+                case TV:
+                    break;
+            }
         }
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
             if (first) back();

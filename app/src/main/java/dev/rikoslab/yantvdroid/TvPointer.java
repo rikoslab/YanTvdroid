@@ -15,6 +15,8 @@ final class TvPointer extends View {
     private final WebView web;
     private float x;
     private float y;
+    private boolean enabled;
+    private boolean suspended;
 
     TvPointer(Context context, WebView target) {
         super(context);
@@ -32,12 +34,19 @@ final class TvPointer extends View {
     }
 
     void enable(boolean enabled) {
-        setVisibility(enabled ? VISIBLE : GONE);
+        this.enabled = enabled;
+        setVisibility(enabled && !suspended ? VISIBLE : GONE);
         if (enabled) {
             x = web.getWidth() / 2f;
             y = web.getHeight() / 2f;
             move(0, 0, 0);
         }
+    }
+
+    // Keep both the chosen navigation mode and the cursor position across an IME resize.
+    void suspend(boolean suspend) {
+        suspended = suspend;
+        setVisibility(enabled && !suspended ? VISIBLE : GONE);
     }
 
     void move(int dx, int dy, int repeat) {
@@ -52,10 +61,12 @@ final class TvPointer extends View {
     }
 
     void click() {
-        tap(x, y);
+        if (enabled && !suspended) tap(x, y);
     }
 
     void tap(float px, float py) {
+        // A delayed reply from the Music page can arrive after the keyboard has opened.
+        if (suspended) return;
         long now = SystemClock.uptimeMillis();
         web.requestFocus();
         for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
